@@ -1,0 +1,9 @@
+.venv/
+build/
+dist/
+*.dmg
+*.spec
+__pycache__/
+assets/icon.iconset/
+mappings.json
+.DS_Store

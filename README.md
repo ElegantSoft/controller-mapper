@@ -1,0 +1,148 @@
+<p align="center">
+  <img src="docs/icon-256.png" width="128" alt="Controller Mapper icon">
+</p>
+
+<h1 align="center">Controller Mapper</h1>
+
+<p align="center">
+  Map your PS5 DualSense controller to keyboard keys on macOS. Click a button, press a key, and you're done.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ElegantSoft/controller-mapper/releases/latest"><b>⬇ Download for macOS</b></a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshot.png" width="720" alt="Controller Mapper screenshot">
+</p>
+
+---
+
+Many Mac games and apps only accept keyboard input. Controller Mapper sits in the background, reads your controller, and sends real key presses to whichever app is focused. You can play keyboard-only games, browser games and emulators, or control any app from your couch.
+
+## Features
+
+- **Click-to-bind.** Click a button on the on-screen controller, then press the keyboard key you want it to send.
+- **Every input is mappable:** D-pad, ✕ ○ □ △, L1/R1, L2/R2 (triggers), L3/R3, Create, Options, PS, and all four directions of **both analog sticks**.
+- **Live feedback.** Buttons light up on screen as you press them on the controller.
+- **Real key holds.** Holding a button holds the key, so running and charging attacks work as expected.
+- **Works in the background.** Keys go to whatever app is in front, such as your game.
+- **Auto-save.** Your mappings are saved and restored the next time you open the app.
+- **One-click ON/OFF** to pause mapping without quitting.
+- Hot-plug: connect or disconnect the controller at any time.
+
+Supported keys: letters, numbers, punctuation, Space, Enter, Tab, Esc, arrows, Shift / Ctrl / Option / Cmd (left and right), F1–F12, Home/End, Page Up/Down, Delete, Caps Lock.
+
+## Install
+
+1. Download the latest **`.dmg`** from [Releases](https://github.com/ElegantSoft/controller-mapper/releases/latest).
+2. Open it and drag **Controller Mapper** into **Applications**.
+3. The app isn't signed with a paid Apple Developer certificate, so on first launch **right-click the app → Open → Open**. You only need to do this once.
+
+> Requires an **Apple Silicon Mac** (M1 or newer) running **macOS 15 or later**. Intel Macs can [run from source](#run-from-source).
+
+### Grant Accessibility permission (required)
+
+macOS only lets apps send key presses after you allow it:
+
+**System Settings → Privacy & Security → Accessibility → `+` → choose Controller Mapper**, then quit and reopen the app.
+
+If your controller lights up buttons in the app but no keys reach your game, this permission is the cause. After updating to a new version, macOS may forget it. Remove the app from the list with `−` and add it again.
+
+## Usage
+
+1. Connect your DualSense by **USB** or **Bluetooth** (System Settings → Bluetooth; hold **PS + Create** until the light bar flashes to pair).
+2. Open Controller Mapper. The top line should say `Connected: DualSense Wireless Controller`.
+3. **Click** a button in the window. It turns orange.
+4. **Press** the keyboard key to bind it.
+   - `Esc` cancels
+   - `Backspace` clears that button's binding
+5. Switch to your game and play.
+
+Example layout for a platformer:
+
+| Controller | Key |
+|---|---|
+| D-pad Left | `A` |
+| D-pad Right | `D` |
+| D-pad Down | `Space` |
+| ✕ Cross | `Enter` |
+| R2 | `Left Shift` |
+
+Mappings are stored in `~/Library/Application Support/Controller Mapper/mappings.json`. You can back that file up or share it.
+
+## Run from source
+
+```bash
+git clone https://github.com/ElegantSoft/controller-mapper.git
+cd controller-mapper
+./run.sh          # creates a venv, installs deps, launches the app
+```
+
+Needs Python 3.10+. When running from source, grant Accessibility permission to your **terminal app** (or VS Code) instead of Controller Mapper.
+
+### Build the .app and .dmg yourself
+
+```bash
+./build.sh              # builds dist/Controller Mapper.app and Controller Mapper.dmg
+./build.sh --install    # same, then installs to /Applications
+```
+
+## How it works
+
+- **Controller input:** [pygame-ce](https://pyga.me) (SDL2 GameController API). SDL's standard controller mapping means other controllers SDL recognizes, such as DualShock 4 or Xbox, should also work, though they haven't been tested. Background input is enabled with `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS`.
+- **Keyboard output:** [pynput](https://github.com/moses-palmer/pynput), which posts native Quartz keyboard events.
+- **Packaging:** [PyInstaller](https://pyinstaller.org) → `.app`, `hdiutil` → `.dmg`.
+- The app icon is drawn in code: [`assets/make_icon.py`](assets/make_icon.py).
+
+```
+mapper.py             the app (UI, controller reading, key output)
+assets/make_icon.py   generates icon.png and icon.icns
+build.sh              builds the .app and .dmg
+run.sh                run from source
+```
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| "No controller connected" | Reconnect the controller. With Bluetooth, make sure it shows *Connected* in System Settings. Try a USB-C cable. |
+| Buttons light up but no keys are sent | Grant Accessibility permission (see above), then restart the app. |
+| "App can't be opened / unidentified developer" | Right-click → Open, or run `xattr -dr com.apple.quarantine "/Applications/Controller Mapper.app"`. |
+| PS button opens Launchpad | That's macOS behavior. Avoid binding the PS button, or turn off *Game Controllers → Home button* in System Settings. |
+| Game ignores the keys | Some games read raw hardware input and ignore synthetic key events. Try running the game in windowed mode. |
+
+## Contributing
+
+Issues and pull requests are welcome. Some ideas:
+
+- Multiple profiles (per game)
+- Mapping a button to key combos (e.g. `Cmd+Tab`)
+- Stick → mouse movement
+- Menu-bar mode
+- Universal (Intel + Apple Silicon) build
+
+## License
+
+[MIT](LICENSE)
+
+---
+
+<details>
+<summary><b>🇪🇬 بالعربي</b></summary>
+
+<div dir="rtl">
+
+**Controller Mapper** برنامج للماك بيخليك تربط زراير دراع PS5 بزراير الكيبورد.
+
+- دوس على أي زرار في صورة الدراع اللي في البرنامج، وبعدين دوس الحرف اللي عايزه في الكيبورد.
+- تقدر تربط كل الزراير والتريجرز واتجاهات الـ Sticks.
+- الحروف بتروح للبرنامج أو اللعبة اللي مفتوحة قدامك.
+
+**التثبيت:** نزّل ملف الـ `.dmg` من [Releases](https://github.com/ElegantSoft/controller-mapper/releases/latest)، واسحب البرنامج على Applications، وأول مرة افتحه بكليك يمين ← Open.
+
+**مهم:** لازم تدي البرنامج صلاحية من
+System Settings ← Privacy & Security ← Accessibility، وبعدين اقفله وافتحه تاني.
+
+</div>
+</details>

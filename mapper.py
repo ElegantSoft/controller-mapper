@@ -1,0 +1,385 @@
+"""
+PS5 Controller -> Keyboard Mapper (macOS)
+
+Click a button on the on-screen controller, then press the keyboard key to bind it.
+  - Esc while listening      -> cancel
+  - Backspace while listening -> clear that button's binding
+Mappings are saved automatically to mappings.json.
+"""
+import json
+import math
+import os
+import sys
+
+# Keep receiving controller input while another app (e.g. a game) is focused.
+os.environ["SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS"] = "1"
+os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+
+import pygame
+from pygame._sdl2 import controller as sdlc
+from pynput.keyboard import Controller as KeyboardOut, Key, KeyCode
+
+SAVE_DIR = os.path.expanduser("~/Library/Application Support/Controller Mapper")
+os.makedirs(SAVE_DIR, exist_ok=True)
+SAVE_FILE = os.path.join(SAVE_DIR, "mappings.json")
+
+W, H = 960, 600
+BG = (24, 26, 33)
+BODY = (44, 48, 60)
+BODY_EDGE = (70, 76, 92)
+BTN = (64, 70, 86)
+BTN_HOVER = (84, 92, 112)
+BTN_PRESSED = (80, 160, 255)
+BTN_LISTEN = (255, 170, 40)
+TEXT = (230, 233, 240)
+MUTED = (140, 146, 160)
+BOUND = (120, 220, 140)
+SYM = {"cross": (124, 178, 232), "circle": (255, 102, 102),
+       "square": (214, 130, 220), "triangle": (64, 226, 160)}
+
+STICK_THRESHOLD = 0.5      # fraction of full deflection
+TRIGGER_THRESHOLD = 0.35
+
+# ---------------------------------------------------------------- key mapping
+SPECIAL_KEYS = {
+    "space": Key.space, "return": Key.enter, "tab": Key.tab,
+    "escape": Key.esc, "backspace": Key.backspace, "delete": Key.delete,
+    "left shift": Key.shift_l, "right shift": Key.shift_r,
+    "left ctrl": Key.ctrl_l, "right ctrl": Key.ctrl_r,
+    "left alt": Key.alt_l, "right alt": Key.alt_r,
+    "left meta": Key.cmd_l, "right meta": Key.cmd_r,
+    "up": Key.up, "down": Key.down, "left": Key.left, "right": Key.right,
+    "home": Key.home, "end": Key.end, "page up": Key.page_up,
+    "page down": Key.page_down, "caps lock": Key.caps_lock,
+    **{f"f{i}": getattr(Key, f"f{i}") for i in range(1, 13)},
+}
+
+
+def to_output_key(name):
+    if name in SPECIAL_KEYS:
+        return SPECIAL_KEYS[name]
+    if len(name) == 1:
+        return KeyCode.from_char(name)
+    return None
+
+
+def pretty(name):
+    if name is None:
+        return "—"
+    return {"left shift": "L-Shift", "right shift": "R-Shift",
+            "left ctrl": "L-Ctrl", "right ctrl": "R-Ctrl",
+            "left alt": "L-Opt", "right alt": "R-Opt",
+            "left meta": "L-Cmd", "right meta": "R-Cmd",
+            "return": "Enter", "escape": "Esc"}.get(name, name.upper() if len(name) == 1 else name.title())
+
+
+# ---------------------------------------------------------------- controls
+B = pygame  # constants: CONTROLLER_BUTTON_*, CONTROLLER_AXIS_*
+# id, label, kind, source, shape, (x, y), size
+CONTROLS = [
+    ("dpad_up",    "Up",       "button", B.CONTROLLER_BUTTON_DPAD_UP,    "arrow_up",    (250, 250), 34),
+    ("dpad_down",  "Down",     "button", B.CONTROLLER_BUTTON_DPAD_DOWN,  "arrow_down",  (250, 340), 34),
+    ("dpad_left",  "Left",     "button", B.CONTROLLER_BUTTON_DPAD_LEFT,  "arrow_left",  (205, 295), 34),
+    ("dpad_right", "Right",    "button", B.CONTROLLER_BUTTON_DPAD_RIGHT, "arrow_right", (295, 295), 34),
+    ("triangle",   "Triangle", "button", B.CONTROLLER_BUTTON_Y, "triangle", (710, 250), 36),
+    ("cross",      "Cross",    "button", B.CONTROLLER_BUTTON_A, "cross",    (710, 340), 36),
+    ("square",     "Square",   "button", B.CONTROLLER_BUTTON_X, "square",   (665, 295), 36),
+    ("circle",     "Circle",   "button", B.CONTROLLER_BUTTON_B, "circle",   (755, 295), 36),
+    ("l1", "L1", "button", B.CONTROLLER_BUTTON_LEFTSHOULDER,  "pill", (250, 160), 40),
+    ("r1", "R1", "button", B.CONTROLLER_BUTTON_RIGHTSHOULDER, "pill", (710, 160), 40),
+    ("l2", "L2", "trigger", B.CONTROLLER_AXIS_TRIGGERLEFT,  "pill", (250, 100), 40),
+    ("r2", "R2", "trigger", B.CONTROLLER_AXIS_TRIGGERRIGHT, "pill", (710, 100), 40),
+    ("share",   "Create",  "button", B.CONTROLLER_BUTTON_BACK,  "pill_small", (360, 215), 30),
+    ("options", "Options", "button", B.CONTROLLER_BUTTON_START, "pill_small", (600, 215), 30),
+    ("ps",      "PS",      "button", B.CONTROLLER_BUTTON_GUIDE, "round", (480, 400), 30),
+    ("l3", "L3", "button", B.CONTROLLER_BUTTON_LEFTSTICK,  "round", (370, 440), 30),
+    ("r3", "R3", "button", B.CONTROLLER_BUTTON_RIGHTSTICK, "round", (590, 440), 30),
+    # left stick directions
+    ("ls_up",    "LS Up",    "axis", (B.CONTROLLER_AXIS_LEFTX, B.CONTROLLER_AXIS_LEFTY, "up"),    "arrow_up",    (370, 385), 24),
+    ("ls_down",  "LS Down",  "axis", (B.CONTROLLER_AXIS_LEFTX, B.CONTROLLER_AXIS_LEFTY, "down"),  "arrow_down",  (370, 495), 24),
+    ("ls_left",  "LS Left",  "axis", (B.CONTROLLER_AXIS_LEFTX, B.CONTROLLER_AXIS_LEFTY, "left"),  "arrow_left",  (315, 440), 24),
+    ("ls_right", "LS Right", "axis", (B.CONTROLLER_AXIS_LEFTX, B.CONTROLLER_AXIS_LEFTY, "right"), "arrow_right", (425, 440), 24),
+    # right stick directions
+    ("rs_up",    "RS Up",    "axis", (B.CONTROLLER_AXIS_RIGHTX, B.CONTROLLER_AXIS_RIGHTY, "up"),    "arrow_up",    (590, 385), 24),
+    ("rs_down",  "RS Down",  "axis", (B.CONTROLLER_AXIS_RIGHTX, B.CONTROLLER_AXIS_RIGHTY, "down"),  "arrow_down",  (590, 495), 24),
+    ("rs_left",  "RS Left",  "axis", (B.CONTROLLER_AXIS_RIGHTX, B.CONTROLLER_AXIS_RIGHTY, "left"),  "arrow_left",  (535, 440), 24),
+    ("rs_right", "RS Right", "axis", (B.CONTROLLER_AXIS_RIGHTX, B.CONTROLLER_AXIS_RIGHTY, "right"), "arrow_right", (645, 440), 24),
+]
+BUTTON_TO_ID = {c[3]: c[0] for c in CONTROLS if c[2] == "button"}
+
+
+# ---------------------------------------------------------------- app
+class App:
+    def __init__(self):
+        pygame.init()
+        sdlc.init()
+        pygame.display.set_caption("Controller Mapper")
+        # Set our icon before creating the window, otherwise pygame's default
+        # icon replaces the app icon in the Dock.
+        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        icon_path = os.path.join(base, "assets", "icon.png")
+        if os.path.exists(icon_path):
+            pygame.display.set_icon(pygame.image.load(icon_path))
+        self.screen = pygame.display.set_mode((W, H))
+        self.clock = pygame.time.Clock()
+        self.font = pygame.font.SysFont("Helvetica", 15)
+        self.font_b = pygame.font.SysFont("Helvetica", 15, bold=True)
+        self.font_big = pygame.font.SysFont("Helvetica", 20, bold=True)
+        self.kb = KeyboardOut()
+
+        self.mappings = self.load()
+        self.pressed = {c[0]: False for c in CONTROLS}   # physical state
+        self.held_keys = {}                              # control id -> output key held
+        self.listening = None
+        self.enabled = True
+        self.pad = None
+        self.pad_name = None
+        self.toggle_rect = pygame.Rect(W - 330, 20, 150, 40)
+        self.clear_rect = pygame.Rect(W - 170, 20, 150, 40)
+        self.open_first_controller()
+
+    # ---------- persistence
+    def load(self):
+        try:
+            with open(SAVE_FILE) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {"dpad_left": "a", "dpad_down": "space", "dpad_right": "d"}
+
+    def save(self):
+        with open(SAVE_FILE, "w") as f:
+            json.dump(self.mappings, f, indent=2)
+
+    # ---------- controller
+    def open_first_controller(self):
+        for i in range(sdlc.get_count()):
+            if sdlc.is_controller(i):
+                self.pad = sdlc.Controller(i)
+                try:
+                    self.pad_name = self.pad.name
+                except AttributeError:
+                    self.pad_name = "Controller"
+                return
+        self.pad, self.pad_name = None, None
+
+    def set_state(self, cid, down):
+        if self.pressed[cid] == down:
+            return
+        self.pressed[cid] = down
+        if down:
+            self.on_press(cid)
+        else:
+            self.on_release(cid)
+
+    def on_press(self, cid):
+        if not self.enabled or self.listening:
+            return
+        key = to_output_key(self.mappings.get(cid, "")) if cid in self.mappings else None
+        if key is not None:
+            self.kb.press(key)
+            self.held_keys[cid] = key
+
+    def on_release(self, cid):
+        key = self.held_keys.pop(cid, None)
+        if key is not None:
+            self.kb.release(key)
+
+    def release_all(self):
+        for cid in list(self.held_keys):
+            self.on_release(cid)
+
+    def poll_axes(self):
+        if not self.pad:
+            return
+        for cid, _, kind, src, *_ in CONTROLS:
+            if kind == "trigger":
+                v = self.pad.get_axis(src) / 32767
+                self.set_state(cid, v > TRIGGER_THRESHOLD)
+            elif kind == "axis":
+                ax, ay, d = src
+                x = self.pad.get_axis(ax) / 32767
+                y = self.pad.get_axis(ay) / 32767
+                val = {"up": -y, "down": y, "left": -x, "right": x}[d]
+                self.set_state(cid, val > STICK_THRESHOLD)
+
+    # ---------- events
+    def handle(self, e):
+        if e.type == pygame.QUIT:
+            return False
+        if e.type == pygame.CONTROLLERDEVICEADDED and self.pad is None:
+            self.open_first_controller()
+        elif e.type == pygame.CONTROLLERDEVICEREMOVED:
+            self.release_all()
+            self.pressed = {k: False for k in self.pressed}
+            self.pad = None
+            self.open_first_controller()
+        elif e.type == pygame.CONTROLLERBUTTONDOWN and e.button in BUTTON_TO_ID:
+            self.set_state(BUTTON_TO_ID[e.button], True)
+        elif e.type == pygame.CONTROLLERBUTTONUP and e.button in BUTTON_TO_ID:
+            self.set_state(BUTTON_TO_ID[e.button], False)
+        elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+            self.click(e.pos)
+        elif e.type == pygame.KEYDOWN and self.listening:
+            name = pygame.key.name(e.key)
+            if name == "escape":
+                pass
+            elif name == "backspace":
+                self.mappings.pop(self.listening, None)
+                self.save()
+            elif to_output_key(name) is not None:
+                self.mappings[self.listening] = name
+                self.save()
+            else:
+                return True  # unsupported key, keep listening
+            self.listening = None
+        return True
+
+    def click(self, pos):
+        if self.toggle_rect.collidepoint(pos):
+            self.enabled = not self.enabled
+            if not self.enabled:
+                self.release_all()
+            return
+        if self.clear_rect.collidepoint(pos):
+            self.release_all()
+            self.mappings = {}
+            self.save()
+            return
+        for cid, _, _, _, _, (x, y), size in CONTROLS:
+            if math.hypot(pos[0] - x, pos[1] - y) <= size * 0.75:
+                self.release_all()
+                self.listening = None if self.listening == cid else cid
+                return
+        self.listening = None
+
+    # ---------- drawing
+    def draw_body(self):
+        s = self.screen
+        pygame.draw.rect(s, BODY, (150, 180, 660, 220), border_radius=90)
+        pygame.draw.ellipse(s, BODY, (130, 200, 240, 360))
+        pygame.draw.ellipse(s, BODY, (590, 200, 240, 360))
+        pygame.draw.rect(s, BODY_EDGE, (400, 190, 160, 110), border_radius=14)  # touchpad
+        t = self.font.render("touchpad", True, MUTED)
+        s.blit(t, t.get_rect(center=(480, 245)))
+        for cx in (370, 590):
+            pygame.draw.circle(s, BODY_EDGE, (cx, 440), 68, 2)
+
+    def draw_shape(self, shape, x, y, size, color, sym_color):
+        s = self.screen
+        r = size // 2
+        if shape in ("cross", "circle", "square", "triangle"):
+            pygame.draw.circle(s, color, (x, y), r + 4)
+            k = r * 0.5
+            if shape == "cross":
+                pygame.draw.line(s, sym_color, (x - k, y - k), (x + k, y + k), 3)
+                pygame.draw.line(s, sym_color, (x - k, y + k), (x + k, y - k), 3)
+            elif shape == "circle":
+                pygame.draw.circle(s, sym_color, (x, y), int(k) + 1, 3)
+            elif shape == "square":
+                pygame.draw.rect(s, sym_color, (x - k, y - k, 2 * k, 2 * k), 3)
+            else:
+                pts = [(x, y - k - 1), (x - k - 1, y + k * 0.8), (x + k + 1, y + k * 0.8)]
+                pygame.draw.polygon(s, sym_color, pts, 3)
+        elif shape.startswith("arrow"):
+            pygame.draw.rect(s, color, (x - r, y - r, size, size), border_radius=6)
+            k = r * 0.5
+            d = shape.split("_")[1]
+            pts = {"up": [(x, y - k), (x - k, y + k * 0.6), (x + k, y + k * 0.6)],
+                   "down": [(x, y + k), (x - k, y - k * 0.6), (x + k, y - k * 0.6)],
+                   "left": [(x - k, y), (x + k * 0.6, y - k), (x + k * 0.6, y + k)],
+                   "right": [(x + k, y), (x - k * 0.6, y - k), (x - k * 0.6, y + k)]}[d]
+            pygame.draw.polygon(s, TEXT, pts)
+        elif shape in ("pill", "pill_small"):
+            w = size * 2.4 if shape == "pill" else size * 1.6
+            h = size * 0.75
+            pygame.draw.rect(s, color, (x - w / 2, y - h / 2, w, h), border_radius=int(h / 2))
+        else:  # round
+            pygame.draw.circle(s, color, (x, y), r + 2)
+
+    @staticmethod
+    def badge_pos(cid, x, y, size, kind, tw):
+        off = size * 0.75 + 10 if kind != "axis" else size * 0.5 + 9
+        if cid in ("l1", "l2"):
+            return (x - size * 1.2 - 14 - tw / 2, y)
+        if cid in ("r1", "r2"):
+            return (x + size * 1.2 + 14 + tw / 2, y)
+        if cid in ("dpad_left", "square", "ls_left", "rs_left"):
+            return (x - off - tw / 2 + 4, y)
+        if cid in ("dpad_right", "circle", "ls_right", "rs_right"):
+            return (x + off + tw / 2 - 4, y)
+        if cid in ("dpad_up", "triangle", "ls_up", "rs_up"):
+            return (x, y - off)
+        return (x, y + off)
+
+    def draw_controls(self):
+        mouse = pygame.mouse.get_pos()
+        for cid, label, kind, _, shape, (x, y), size in CONTROLS:
+            hover = math.hypot(mouse[0] - x, mouse[1] - y) <= size * 0.75
+            if self.listening == cid:
+                color = BTN_LISTEN
+            elif self.pressed[cid]:
+                color = BTN_PRESSED
+            elif hover:
+                color = BTN_HOVER
+            else:
+                color = BTN
+            self.draw_shape(shape, x, y, size, color, SYM.get(shape, TEXT))
+
+            if shape in ("pill", "pill_small", "round"):
+                t = self.font_b.render(label, True, TEXT)
+                self.screen.blit(t, t.get_rect(center=(x, y)))
+
+            # binding badge
+            key = self.mappings.get(cid)
+            if self.listening == cid:
+                txt, col = "press a key…", BTN_LISTEN
+            else:
+                txt, col = pretty(key), (BOUND if key else MUTED)
+            t = self.font.render(txt, True, col)
+            pos = self.badge_pos(cid, x, y, size, kind, t.get_width())
+            bg = t.get_rect(center=(int(pos[0]), int(pos[1]))).inflate(10, 4)
+            pygame.draw.rect(self.screen, BG, bg, border_radius=6)
+            self.screen.blit(t, t.get_rect(center=bg.center))
+
+    def draw_ui(self):
+        s = self.screen
+        status = f"Connected: {self.pad_name}" if self.pad else "No controller connected"
+        s.blit(self.font_big.render(status, True, TEXT if self.pad else (255, 120, 120)), (20, 20))
+        hint = ("Listening — press a key  (Esc = cancel, Backspace = clear)" if self.listening
+                else "Click a button, then press the keyboard key to bind it.")
+        s.blit(self.font.render(hint, True, BTN_LISTEN if self.listening else MUTED), (20, 50))
+
+        col = (60, 170, 90) if self.enabled else (170, 60, 60)
+        pygame.draw.rect(s, col, self.toggle_rect, border_radius=8)
+        t = self.font_b.render("Mapping: ON" if self.enabled else "Mapping: OFF", True, TEXT)
+        s.blit(t, t.get_rect(center=self.toggle_rect.center))
+        pygame.draw.rect(s, BTN, self.clear_rect, border_radius=8)
+        t = self.font.render("Clear all", True, TEXT)
+        s.blit(t, t.get_rect(center=self.clear_rect.center))
+
+        foot = "Keys are sent to whichever app is focused. Needs Accessibility permission (System Settings > Privacy & Security)."
+        t = self.font.render(foot, True, MUTED)
+        s.blit(t, t.get_rect(center=(W // 2, H - 22)))
+
+    def run(self):
+        running = True
+        while running:
+            for e in pygame.event.get():
+                if not self.handle(e):
+                    running = False
+            self.poll_axes()
+            self.screen.fill(BG)
+            self.draw_body()
+            self.draw_controls()
+            self.draw_ui()
+            pygame.display.flip()
+            self.clock.tick(120)
+        self.release_all()
+        pygame.quit()
+
+
+if __name__ == "__main__":
+    try:
+        App().run()
+    except KeyboardInterrupt:
+        sys.exit(0)
