@@ -5,11 +5,11 @@
 <h1 align="center">Controller Mapper</h1>
 
 <p align="center">
-  Map your PS5 DualSense controller to keyboard keys on macOS. Click a button, press a key, and you're done.
+  Map your PS5 DualSense controller to keyboard keys on macOS and Windows. Click a button, press a key, and you're done.
 </p>
 
 <p align="center">
-  <a href="https://github.com/ElegantSoft/controller-mapper/releases/latest"><b>⬇ Download for macOS</b></a>
+  <a href="https://github.com/ElegantSoft/controller-mapper/releases/latest"><b>⬇ Download for macOS &amp; Windows</b></a>
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
 
 ---
 
-Many Mac games and apps only accept keyboard input. Controller Mapper sits in the background, reads your controller, and sends real key presses to whichever app is focused. You can play keyboard-only games, browser games and emulators, or control any app from your couch.
+Many games and apps on Mac and PC only accept keyboard input. Controller Mapper sits in the background, reads your controller, and sends real key presses to whichever app is focused. You can play keyboard-only games, browser games and emulators, or control any app from your couch.
 
 One example: control **Netflix + [Language Reactor](https://www.languagereactor.com/)** from the couch while learning a language. Map buttons to `A` / `S` / `D` to jump to the previous subtitle, repeat the current one, and skip to the next.
 
@@ -38,13 +38,15 @@ Supported keys: letters, numbers, punctuation, Space, Enter, Tab, Esc, arrows, S
 
 ## Install
 
+### macOS
+
 1. Download the latest **`.dmg`** from [Releases](https://github.com/ElegantSoft/controller-mapper/releases/latest).
 2. Open it and drag **Controller Mapper** into **Applications**.
 3. The app isn't signed with a paid Apple Developer certificate, so on first launch **right-click the app → Open → Open**. You only need to do this once.
 
 > Requires an **Apple Silicon Mac** (M1 or newer) running **macOS 15 or later**. Intel Macs can [run from source](#run-from-source).
 
-### Grant Accessibility permission (required)
+#### Grant Accessibility permission (required on macOS)
 
 macOS only lets apps send key presses after you allow it:
 
@@ -57,6 +59,18 @@ After updating to a new version, macOS may silently forget the permission even t
 ```bash
 tccutil reset Accessibility com.local.controllermapper
 ```
+
+### Windows
+
+1. Download **`Controller-Mapper-…-windows-x64.exe`** from [Releases](https://github.com/ElegantSoft/controller-mapper/releases/latest).
+2. Double-click it. There's nothing to install, and you can keep the exe anywhere (Desktop, Documents, …).
+3. The exe isn't code-signed, so Windows SmartScreen may warn you. Click **More info → Run anyway**. You only need to do this once.
+
+> Requires **Windows 10 or 11** (64-bit). No extra drivers are needed: the DualSense works by USB or Bluetooth (Settings → Bluetooth & devices → Add device, then hold **PS + Create** until the light bar flashes).
+>
+> If a game runs **as administrator**, Windows blocks key presses from normal apps. Right-click the exe → **Run as administrator** too.
+>
+> If **DS4Windows** or **Steam Input** is running, it may hide or remap the controller. Close it, or turn off Steam Input for that game.
 
 ## Usage
 
@@ -78,17 +92,24 @@ Example layout for a platformer:
 | ✕ Cross | `Enter` |
 | R2 | `Left Shift` |
 
-Mappings are stored in `~/Library/Application Support/Controller Mapper/mappings.json`. You can back that file up or share it.
+Mappings are stored in `~/Library/Application Support/Controller Mapper/mappings.json` on macOS and `%APPDATA%\Controller Mapper\mappings.json` on Windows. You can back that file up or share it.
 
 ## Run from source
 
 ```bash
 git clone https://github.com/ElegantSoft/controller-mapper.git
 cd controller-mapper
-./run.sh          # creates a venv, installs deps, launches the app
+./run.sh          # macOS: creates a venv, installs deps, launches the app
 ```
 
-Needs Python 3.10+. When running from source, grant Accessibility permission to your **terminal app** (or VS Code) instead of Controller Mapper.
+On Windows:
+
+```powershell
+py -m pip install pygame-ce pynput
+py mapper.py
+```
+
+Needs Python 3.10+. On macOS, when running from source, grant Accessibility permission to your **terminal app** (or VS Code) instead of Controller Mapper.
 
 ### Build the .app and .dmg yourself
 
@@ -97,17 +118,20 @@ Needs Python 3.10+. When running from source, grant Accessibility permission to 
 ./build.sh --install    # same, then installs to /Applications
 ```
 
+The Windows exe is built by GitHub Actions ([`.github/workflows/windows.yml`](.github/workflows/windows.yml)) and attached to each release automatically.
+
 ## How it works
 
 - **Controller input:** [pygame-ce](https://pyga.me) (SDL2 GameController API). SDL's standard controller mapping means other controllers SDL recognizes, such as DualShock 4 or Xbox, should also work, though they haven't been tested. Background input is enabled with `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS`.
-- **Keyboard output:** [pynput](https://github.com/moses-palmer/pynput), which posts native Quartz keyboard events.
-- **Packaging:** [PyInstaller](https://pyinstaller.org) → `.app`, `hdiutil` → `.dmg`.
+- **Keyboard output:** [pynput](https://github.com/moses-palmer/pynput), which posts native keyboard events (Quartz on macOS, `SendInput` on Windows) using physical key codes.
+- **Packaging:** [PyInstaller](https://pyinstaller.org) → `.app` + `hdiutil` → `.dmg` on macOS, and a single `.exe` on Windows.
 - The app icon is drawn in code: [`assets/make_icon.py`](assets/make_icon.py).
 
 ```
 mapper.py             the app (UI, controller reading, key output)
 assets/make_icon.py   generates icon.png and icon.icns
-build.sh              builds the .app and .dmg
+build.sh              builds the macOS .app and .dmg
+.github/workflows/    builds the Windows .exe on each release
 run.sh                run from source
 ```
 
@@ -131,7 +155,8 @@ Issues and pull requests are welcome. Some ideas:
 - Mapping a button to key combos (e.g. `Cmd+Tab`)
 - Stick → mouse movement
 - Menu-bar mode
-- Universal (Intel + Apple Silicon) build
+- Universal (Intel + Apple Silicon) macOS build
+- Linux build
 
 ## License
 

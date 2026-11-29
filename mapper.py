@@ -27,7 +27,15 @@ except ImportError:  # not on macOS / pyobjc missing
 
 ACCESSIBILITY_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 
-SAVE_DIR = os.path.expanduser("~/Library/Application Support/Controller Mapper")
+IS_MAC = sys.platform == "darwin"
+IS_WIN = sys.platform == "win32"
+
+if IS_MAC:
+    SAVE_DIR = os.path.expanduser("~/Library/Application Support/Controller Mapper")
+elif IS_WIN:
+    SAVE_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "Controller Mapper")
+else:
+    SAVE_DIR = os.path.expanduser("~/.config/controller-mapper")
 os.makedirs(SAVE_DIR, exist_ok=True)
 SAVE_FILE = os.path.join(SAVE_DIR, "mappings.json")
 
@@ -77,11 +85,20 @@ ANSI_KEYCODES = {
 }
 
 
+# Windows virtual-key codes: letters/digits are their uppercase ASCII code,
+# punctuation uses the VK_OEM_* codes (US positions, layout independent).
+WIN_VK = {**{c: ord(c.upper()) for c in "abcdefghijklmnopqrstuvwxyz0123456789"},
+          ";": 0xBA, "=": 0xBB, ",": 0xBC, "-": 0xBD, ".": 0xBE, "/": 0xBF,
+          "`": 0xC0, "[": 0xDB, "\\": 0xDC, "]": 0xDD, "'": 0xDE}
+
+PHYSICAL_KEYCODES = ANSI_KEYCODES if IS_MAC else WIN_VK if IS_WIN else {}
+
+
 def to_output_key(name):
     if name in SPECIAL_KEYS:
         return SPECIAL_KEYS[name]
-    if name in ANSI_KEYCODES:
-        return KeyCode.from_vk(ANSI_KEYCODES[name])
+    if name in PHYSICAL_KEYCODES:
+        return KeyCode.from_vk(PHYSICAL_KEYCODES[name])
     if len(name) == 1:
         return KeyCode.from_char(name)
     return None
@@ -92,8 +109,10 @@ def pretty(name):
         return "—"
     return {"left shift": "L-Shift", "right shift": "R-Shift",
             "left ctrl": "L-Ctrl", "right ctrl": "R-Ctrl",
-            "left alt": "L-Opt", "right alt": "R-Opt",
-            "left meta": "L-Cmd", "right meta": "R-Cmd",
+            "left alt": "L-Opt" if IS_MAC else "L-Alt",
+            "right alt": "R-Opt" if IS_MAC else "R-Alt",
+            "left meta": "L-Cmd" if IS_MAC else "L-Win",
+            "right meta": "R-Cmd" if IS_MAC else "R-Win",
             "return": "Enter", "escape": "Esc"}.get(name, name.upper() if len(name) == 1 else name.title())
 
 
@@ -146,9 +165,10 @@ class App:
             pygame.display.set_icon(pygame.image.load(icon_path))
         self.screen = pygame.display.set_mode((W, H))
         self.clock = pygame.time.Clock()
-        self.font = pygame.font.SysFont("Helvetica", 15)
-        self.font_b = pygame.font.SysFont("Helvetica", 15, bold=True)
-        self.font_big = pygame.font.SysFont("Helvetica", 20, bold=True)
+        face = "Helvetica" if IS_MAC else "Segoe UI,Arial"
+        self.font = pygame.font.SysFont(face, 15)
+        self.font_b = pygame.font.SysFont(face, 15, bold=True)
+        self.font_big = pygame.font.SysFont(face, 20, bold=True)
         self.kb = KeyboardOut()
 
         self.mappings = self.load()
@@ -413,7 +433,8 @@ class App:
         t = self.font.render("Clear all", True, TEXT)
         s.blit(t, t.get_rect(center=self.clear_rect.center))
 
-        foot = "Keys are sent to whichever app is focused. Needs Accessibility permission (System Settings > Privacy & Security)."
+        foot = ("Keys are sent to whichever app is focused. Needs Accessibility permission (System Settings > Privacy & Security)."
+                if IS_MAC else "Keys are sent to whichever app is focused. For games running as admin, run this app as admin too.")
         t = self.font.render(foot, True, MUTED)
         s.blit(t, t.get_rect(center=(W // 2, H - 22)))
 
