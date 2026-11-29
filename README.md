@@ -20,6 +20,8 @@
 
 Many Mac games and apps only accept keyboard input. Controller Mapper sits in the background, reads your controller, and sends real key presses to whichever app is focused. You can play keyboard-only games, browser games and emulators, or control any app from your couch.
 
+One example: control **Netflix + [Language Reactor](https://www.languagereactor.com/)** from the couch while learning a language. Map buttons to `A` / `S` / `D` to jump to the previous subtitle, repeat the current one, and skip to the next.
+
 ## Features
 
 - **Click-to-bind.** Click a button on the on-screen controller, then press the keyboard key you want it to send.
@@ -27,6 +29,7 @@ Many Mac games and apps only accept keyboard input. Controller Mapper sits in th
 - **Live feedback.** Buttons light up on screen as you press them on the controller.
 - **Real key holds.** Holding a button holds the key, so running and charging attacks work as expected.
 - **Works in the background.** Keys go to whatever app is in front, such as your game.
+- **Works with any keyboard layout** (English, Arabic, etc.). It sends the physical key code, exactly like pressing the real key, so web apps that read `event.code` get the right key.
 - **Auto-save.** Your mappings are saved and restored the next time you open the app.
 - **One-click ON/OFF** to pause mapping without quitting.
 - Hot-plug: connect or disconnect the controller at any time.
