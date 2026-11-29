@@ -47,7 +47,13 @@ macOS only lets apps send key presses after you allow it:
 
 **System Settings → Privacy & Security → Accessibility → `+` → choose Controller Mapper**, then quit and reopen the app.
 
-If your controller lights up buttons in the app but no keys reach your game, this permission is the cause. After updating to a new version, macOS may forget it. Remove the app from the list with `−` and add it again.
+The app asks for this permission on launch. While it's missing, a **red banner** appears at the bottom of the window with an **Open Settings** button that takes you straight there.
+
+After updating to a new version, macOS may silently forget the permission even though the toggle still looks enabled. If the red banner shows up again, remove Controller Mapper from the list with `−` and add it back, or run:
+
+```bash
+tccutil reset Accessibility com.local.controllermapper
+```
 
 ## Usage
 
@@ -107,7 +113,9 @@ run.sh                run from source
 | Problem | Fix |
 |---|---|
 | "No controller connected" | Reconnect the controller. With Bluetooth, make sure it shows *Connected* in System Settings. Try a USB-C cable. |
-| Buttons light up but no keys are sent | Grant Accessibility permission (see above), then restart the app. |
+| Red "Accessibility permission missing" banner | Click **Open Settings**, enable Controller Mapper, then reopen the app. If it's already enabled, remove it with `−` and add it again. |
+| Buttons light up but no keys are sent | Check the red banner above. Then test in TextEdit: if keys work there but not in your game, the game is ignoring synthetic input. |
+| "Last controller input" doesn't change | The app isn't receiving the controller. Reconnect it, or try USB. |
 | "App can't be opened / unidentified developer" | Right-click → Open, or run `xattr -dr com.apple.quarantine "/Applications/Controller Mapper.app"`. |
 | PS button opens Launchpad | That's macOS behavior. Avoid binding the PS button, or turn off *Game Controllers → Home button* in System Settings. |
 | Game ignores the keys | Some games read raw hardware input and ignore synthetic key events. Try running the game in windowed mode. |

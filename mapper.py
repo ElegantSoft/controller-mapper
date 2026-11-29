@@ -19,6 +19,14 @@ import pygame
 from pygame._sdl2 import controller as sdlc
 from pynput.keyboard import Controller as KeyboardOut, Key, KeyCode
 
+try:
+    from ApplicationServices import (AXIsProcessTrusted, AXIsProcessTrustedWithOptions,
+                                     kAXTrustedCheckOptionPrompt)
+except ImportError:  # not on macOS / pyobjc missing
+    AXIsProcessTrusted = None
+
+ACCESSIBILITY_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+
 SAVE_DIR = os.path.expanduser("~/Library/Application Support/Controller Mapper")
 os.makedirs(SAVE_DIR, exist_ok=True)
 SAVE_FILE = os.path.join(SAVE_DIR, "mappings.json")
@@ -136,7 +144,21 @@ class App:
         self.pad_name = None
         self.toggle_rect = pygame.Rect(W - 330, 20, 150, 40)
         self.clear_rect = pygame.Rect(W - 170, 20, 150, 40)
+        self.fix_rect = pygame.Rect(W - 200, 76, 180, 32)
+        self.last_input = None
+        self.trusted = self.check_trusted(prompt=True)
+        self.last_trust_check = pygame.time.get_ticks()
         self.open_first_controller()
+
+    # ---------- accessibility permission (needed to send key presses)
+    @staticmethod
+    def check_trusted(prompt=False):
+        if AXIsProcessTrusted is None:
+            return True
+        if prompt:
+            # Shows the macOS dialog and adds this app to the Accessibility list.
+            return bool(AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: True}))
+        return bool(AXIsProcessTrusted())
 
     # ---------- persistence
     def load(self):
@@ -167,6 +189,7 @@ class App:
             return
         self.pressed[cid] = down
         if down:
+            self.last_input = next(c[1] for c in CONTROLS if c[0] == cid)
             self.on_press(cid)
         else:
             self.on_release(cid)
@@ -235,6 +258,9 @@ class App:
         return True
 
     def click(self, pos):
+        if not self.trusted and self.fix_rect.collidepoint(pos):
+            os.system(f"open '{ACCESSIBILITY_URL}'")
+            return
         if self.toggle_rect.collidepoint(pos):
             self.enabled = not self.enabled
             if not self.enabled:
@@ -348,6 +374,20 @@ class App:
         hint = ("Listening — press a key  (Esc = cancel, Backspace = clear)" if self.listening
                 else "Click a button, then press the keyboard key to bind it.")
         s.blit(self.font.render(hint, True, BTN_LISTEN if self.listening else MUTED), (20, 50))
+        if self.last_input:
+            s.blit(self.font.render(f"Last controller input: {self.last_input}", True, MUTED), (20, 72))
+
+        if not self.trusted:
+            bar = pygame.Rect(0, H - 84, W, 44)
+            pygame.draw.rect(s, (150, 40, 48), bar)
+            msg = "Accessibility permission missing: keys can't be sent to other apps."
+            t = self.font_b.render(msg, True, TEXT)
+            s.blit(t, t.get_rect(midleft=(20, bar.centery)))
+            self.fix_rect.midright = (W - 16, bar.centery)
+            self.fix_rect.width = 150
+            pygame.draw.rect(s, TEXT, self.fix_rect, border_radius=8)
+            t = self.font_b.render("Open Settings", True, (150, 40, 48))
+            s.blit(t, t.get_rect(center=self.fix_rect.center))
 
         col = (60, 170, 90) if self.enabled else (170, 60, 60)
         pygame.draw.rect(s, col, self.toggle_rect, border_radius=8)
@@ -368,6 +408,10 @@ class App:
                 if not self.handle(e):
                     running = False
             self.poll_axes()
+            now = pygame.time.get_ticks()
+            if now - self.last_trust_check > 1000:
+                self.last_trust_check = now
+                self.trusted = self.check_trusted()
             self.screen.fill(BG)
             self.draw_body()
             self.draw_controls()
