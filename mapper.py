@@ -1,15 +1,18 @@
 """
-PS5 Controller -> Keyboard Mapper (macOS)
+PS5 Controller -> Keyboard & Mouse Mapper (macOS / Windows)
 
-Click a button on the on-screen controller, then press the keyboard key to bind it.
+Click a button on the on-screen controller, then press the keyboard key (or
+click the mouse button) to bind it.
   - Esc while listening      -> cancel
   - Backspace while listening -> clear that button's binding
+The right stick can move the mouse cursor.
 Mappings are saved automatically to mappings.json.
 """
 import json
 import math
 import os
 import sys
+import time
 
 # Keep receiving controller input while another app (e.g. a game) is focused.
 os.environ["SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS"] = "1"
@@ -18,6 +21,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame
 from pygame._sdl2 import controller as sdlc
 from pynput.keyboard import Controller as KeyboardOut, Key, KeyCode
+from pynput.mouse import Controller as PynputMouse, Button
 
 try:
     from ApplicationServices import (AXIsProcessTrusted, AXIsProcessTrustedWithOptions,
@@ -55,6 +59,15 @@ SYM = {"cross": (124, 178, 232), "circle": (255, 102, 102),
 
 STICK_THRESHOLD = 0.5      # fraction of full deflection
 TRIGGER_THRESHOLD = 0.35
+MOUSE_DEADZONE = 0.12
+MOUSE_PX_PER_SEC_PER_SPEED = 250   # speed 5 -> ~1250 px/s at full tilt
+DOUBLE_CLICK_SEC = 0.4
+
+MOUSE_BINDINGS = {"mouse_left": "Left Click", "mouse_right": "Right Click",
+                  "mouse_middle": "Middle Click"}
+DEFAULT_MAPPINGS = {"dpad_left": "a", "dpad_down": "space", "dpad_right": "d",
+                    "r1": "mouse_left", "r2": "mouse_right"}
+DEFAULT_SETTINGS = {"rs_mouse": True, "mouse_speed": 5}
 
 # ---------------------------------------------------------------- key mapping
 SPECIAL_KEYS = {
@@ -104,9 +117,15 @@ def to_output_key(name):
     return None
 
 
+def is_bindable(name):
+    return name in MOUSE_BINDINGS or to_output_key(name) is not None
+
+
 def pretty(name):
     if name is None:
         return "—"
+    if name in MOUSE_BINDINGS:
+        return MOUSE_BINDINGS[name]
     return {"left shift": "L-Shift", "right shift": "R-Shift",
             "left ctrl": "L-Ctrl", "right ctrl": "R-Ctrl",
             "left alt": "L-Opt" if IS_MAC else "L-Alt",
@@ -114,6 +133,106 @@ def pretty(name):
             "left meta": "L-Cmd" if IS_MAC else "L-Win",
             "right meta": "R-Cmd" if IS_MAC else "R-Win",
             "return": "Enter", "escape": "Esc"}.get(name, name.upper() if len(name) == 1 else name.title())
+
+
+# ---------------------------------------------------------------- mouse output
+class MouseOut:
+    """Move the cursor and press mouse buttons.
+
+    On macOS this posts Quartz events directly so that dragging (moving with a
+    button held) and double-clicks (click count) behave like a real mouse.
+    Elsewhere pynput is used, which gets both right via SendInput.
+    """
+
+    def __init__(self):
+        self.held = set()                 # "left" / "right" / "middle"
+        self.last_click = (None, 0.0, 0)  # button, time, count
+        self.counts = {}
+        if IS_MAC:
+            import Quartz as Q
+            self.Q = Q
+            self.btn = {"left": Q.kCGMouseButtonLeft, "right": Q.kCGMouseButtonRight,
+                        "middle": Q.kCGMouseButtonCenter}
+            self.down_type = {"left": Q.kCGEventLeftMouseDown, "right": Q.kCGEventRightMouseDown,
+                              "middle": Q.kCGEventOtherMouseDown}
+            self.up_type = {"left": Q.kCGEventLeftMouseUp, "right": Q.kCGEventRightMouseUp,
+                            "middle": Q.kCGEventOtherMouseUp}
+            self.drag_type = {"left": Q.kCGEventLeftMouseDragged, "right": Q.kCGEventRightMouseDragged,
+                              "middle": Q.kCGEventOtherMouseDragged}
+        else:
+            self.m = PynputMouse()
+            self.pbtn = {"left": Button.left, "right": Button.right, "middle": Button.middle}
+
+    # -- macOS helpers
+    def _pos(self):
+        return self.Q.CGEventGetLocation(self.Q.CGEventCreate(None))
+
+    def _post(self, etype, pos, button, count=None, delta=None):
+        Q = self.Q
+        ev = Q.CGEventCreateMouseEvent(None, etype, pos, self.btn[button])
+        if count is not None:
+            Q.CGEventSetIntegerValueField(ev, Q.kCGMouseEventClickState, count)
+        if delta is not None:
+            Q.CGEventSetIntegerValueField(ev, Q.kCGMouseEventDeltaX, int(delta[0]))
+            Q.CGEventSetIntegerValueField(ev, Q.kCGMouseEventDeltaY, int(delta[1]))
+        Q.CGEventPost(Q.kCGHIDEventTap, ev)
+
+    def _screen_bounds(self):
+        Q = self.Q
+        err, ids, n = Q.CGGetActiveDisplayList(16, None, None)
+        rects = [Q.CGDisplayBounds(i) for i in ids[:n]] or [Q.CGDisplayBounds(Q.CGMainDisplayID())]
+        return rects
+
+    def _clamp(self, x, y):
+        rects = self._screen_bounds()
+        for r in rects:
+            if r.origin.x <= x < r.origin.x + r.size.width and r.origin.y <= y < r.origin.y + r.size.height:
+                return x, y
+        # outside every display: clamp into the nearest one
+        best = None
+        for r in rects:
+            cx = min(max(x, r.origin.x), r.origin.x + r.size.width - 1)
+            cy = min(max(y, r.origin.y), r.origin.y + r.size.height - 1)
+            d = (cx - x) ** 2 + (cy - y) ** 2
+            if best is None or d < best[0]:
+                best = (d, cx, cy)
+        return best[1], best[2]
+
+    # -- public API
+    def move(self, dx, dy):
+        if not dx and not dy:
+            return
+        if not IS_MAC:
+            self.m.move(dx, dy)
+            return
+        p = self._pos()
+        x, y = self._clamp(p.x + dx, p.y + dy)
+        held = next(iter(self.held), None)
+        if held:
+            self._post(self.drag_type[held], (x, y), held, delta=(dx, dy))
+        else:
+            self._post(self.Q.kCGEventMouseMoved, (x, y), "left", delta=(dx, dy))
+
+    def press(self, button):
+        self.held.add(button)
+        if not IS_MAC:
+            self.m.press(self.pbtn[button])
+            return
+        now = time.monotonic()
+        last_btn, last_t, last_n = self.last_click
+        count = last_n + 1 if (last_btn == button and now - last_t < DOUBLE_CLICK_SEC) else 1
+        self.last_click = (button, now, count)
+        self.counts[button] = count
+        self._post(self.down_type[button], self._pos(), button, count=count)
+
+    def release(self, button):
+        if button not in self.held:
+            return
+        self.held.discard(button)
+        if not IS_MAC:
+            self.m.release(self.pbtn[button])
+            return
+        self._post(self.up_type[button], self._pos(), button, count=self.counts.get(button, 1))
 
 
 # ---------------------------------------------------------------- controls
@@ -170,10 +289,12 @@ class App:
         self.font_b = pygame.font.SysFont(face, 15, bold=True)
         self.font_big = pygame.font.SysFont(face, 20, bold=True)
         self.kb = KeyboardOut()
+        self.mouse = MouseOut()
 
-        self.mappings = self.load()
+        self.mappings, self.settings = self.load()
         self.pressed = {c[0]: False for c in CONTROLS}   # physical state
-        self.held_keys = {}                              # control id -> output key held
+        self.held_keys = {}                              # control id -> output held
+        self.mouse_frac = [0.0, 0.0]                     # sub-pixel remainder
         self.listening = None
         self.enabled = True
         self.pad = None
@@ -181,6 +302,10 @@ class App:
         self.toggle_rect = pygame.Rect(W - 330, 20, 150, 40)
         self.clear_rect = pygame.Rect(W - 170, 20, 150, 40)
         self.fix_rect = pygame.Rect(W - 200, 76, 180, 32)
+        self.rsmouse_rect = pygame.Rect(300, 532, 190, 30)
+        self.speed_rect = pygame.Rect(500, 532, 160, 30)
+        self.speed_minus = pygame.Rect(500, 532, 30, 30)
+        self.speed_plus = pygame.Rect(630, 532, 30, 30)
         self.last_input = None
         self.trusted = self.check_trusted(prompt=True)
         self.last_trust_check = pygame.time.get_ticks()
@@ -200,13 +325,25 @@ class App:
     def load(self):
         try:
             with open(SAVE_FILE) as f:
-                return json.load(f)
+                data = json.load(f)
         except (OSError, ValueError):
-            return {"dpad_left": "a", "dpad_down": "space", "dpad_right": "d"}
+            return dict(DEFAULT_MAPPINGS), dict(DEFAULT_SETTINGS)
+        if "mappings" in data:
+            settings = {**DEFAULT_SETTINGS, **data.get("settings", {})}
+            return data["mappings"], settings
+        # Old format (v1.0.x): a flat dict of mappings. Upgrade it: keep the
+        # user's bindings and add the new mouse defaults where R1/R2 are free.
+        mappings = dict(data)
+        for cid in ("r1", "r2"):
+            mappings.setdefault(cid, DEFAULT_MAPPINGS[cid])
+        return mappings, dict(DEFAULT_SETTINGS)
 
     def save(self):
         with open(SAVE_FILE, "w") as f:
-            json.dump(self.mappings, f, indent=2)
+            json.dump({"mappings": self.mappings, "settings": self.settings}, f, indent=2)
+
+    def rs_is_mouse(self, cid):
+        return self.settings["rs_mouse"] and cid.startswith("rs_")
 
     # ---------- controller
     def open_first_controller(self):
@@ -231,17 +368,49 @@ class App:
             self.on_release(cid)
 
     def on_press(self, cid):
-        if not self.enabled or self.listening:
+        if not self.enabled or self.listening or self.rs_is_mouse(cid):
             return
-        key = to_output_key(self.mappings.get(cid, "")) if cid in self.mappings else None
+        name = self.mappings.get(cid)
+        if name in MOUSE_BINDINGS:
+            button = name.split("_")[1]
+            self.mouse.press(button)
+            self.held_keys[cid] = ("mouse", button)
+            return
+        key = to_output_key(name) if name else None
         if key is not None:
             self.kb.press(key)
-            self.held_keys[cid] = key
+            self.held_keys[cid] = ("key", key)
 
     def on_release(self, cid):
-        key = self.held_keys.pop(cid, None)
-        if key is not None:
-            self.kb.release(key)
+        held = self.held_keys.pop(cid, None)
+        if held is None:
+            return
+        kind, value = held
+        if kind == "mouse":
+            # Only release if no other control still holds the same button.
+            if (kind, value) not in self.held_keys.values():
+                self.mouse.release(value)
+        else:
+            self.kb.release(value)
+
+    def move_mouse(self, dt):
+        if not (self.pad and self.enabled and self.settings["rs_mouse"]):
+            self.mouse_frac = [0.0, 0.0]
+            return
+        x = self.pad.get_axis(B.CONTROLLER_AXIS_RIGHTX) / 32767
+        y = self.pad.get_axis(B.CONTROLLER_AXIS_RIGHTY) / 32767
+        mag = math.hypot(x, y)
+        if mag <= MOUSE_DEADZONE:
+            self.mouse_frac = [0.0, 0.0]
+            return
+        # Quadratic response: small tilts for precision, full tilt for speed.
+        n = min(1.0, (mag - MOUSE_DEADZONE) / (1 - MOUSE_DEADZONE)) ** 2
+        speed = n * MOUSE_PX_PER_SEC_PER_SPEED * self.settings["mouse_speed"] * dt
+        fx = self.mouse_frac[0] + x / mag * speed
+        fy = self.mouse_frac[1] + y / mag * speed
+        dx, dy = int(fx), int(fy)
+        self.mouse_frac = [fx - dx, fy - dy]
+        self.mouse.move(dx, dy)
 
     def release_all(self):
         for cid in list(self.held_keys):
@@ -276,6 +445,11 @@ class App:
             self.set_state(BUTTON_TO_ID[e.button], True)
         elif e.type == pygame.CONTROLLERBUTTONUP and e.button in BUTTON_TO_ID:
             self.set_state(BUTTON_TO_ID[e.button], False)
+        elif e.type == pygame.MOUSEBUTTONDOWN and self.listening and e.button in (1, 2, 3):
+            # While listening, a mouse click binds that mouse button.
+            self.mappings[self.listening] = {1: "mouse_left", 2: "mouse_middle", 3: "mouse_right"}[e.button]
+            self.save()
+            self.listening = None
         elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
             self.click(e.pos)
         elif e.type == pygame.KEYDOWN and self.listening:
@@ -285,7 +459,7 @@ class App:
             elif name == "backspace":
                 self.mappings.pop(self.listening, None)
                 self.save()
-            elif to_output_key(name) is not None:
+            elif is_bindable(name):
                 self.mappings[self.listening] = name
                 self.save()
             else:
@@ -307,7 +481,22 @@ class App:
             self.mappings = {}
             self.save()
             return
+        if self.rsmouse_rect.collidepoint(pos):
+            self.release_all()
+            self.settings["rs_mouse"] = not self.settings["rs_mouse"]
+            self.save()
+            return
+        if self.settings["rs_mouse"] and self.speed_minus.collidepoint(pos):
+            self.settings["mouse_speed"] = max(1, self.settings["mouse_speed"] - 1)
+            self.save()
+            return
+        if self.settings["rs_mouse"] and self.speed_plus.collidepoint(pos):
+            self.settings["mouse_speed"] = min(10, self.settings["mouse_speed"] + 1)
+            self.save()
+            return
         for cid, _, _, _, _, (x, y), size in CONTROLS:
+            if self.rs_is_mouse(cid):
+                continue
             if math.hypot(pos[0] - x, pos[1] - y) <= size * 0.75:
                 self.release_all()
                 self.listening = None if self.listening == cid else cid
@@ -395,6 +584,10 @@ class App:
             key = self.mappings.get(cid)
             if self.listening == cid:
                 txt, col = "press a key…", BTN_LISTEN
+            elif self.rs_is_mouse(cid):
+                if cid != "rs_down":
+                    continue
+                txt, col = "Mouse", BTN_PRESSED
             else:
                 txt, col = pretty(key), (BOUND if key else MUTED)
             t = self.font.render(txt, True, col)
@@ -407,8 +600,8 @@ class App:
         s = self.screen
         status = f"Connected: {self.pad_name}" if self.pad else "No controller connected"
         s.blit(self.font_big.render(status, True, TEXT if self.pad else (255, 120, 120)), (20, 20))
-        hint = ("Listening — press a key  (Esc = cancel, Backspace = clear)" if self.listening
-                else "Click a button, then press the keyboard key to bind it.")
+        hint = ("Listening — press a key or click a mouse button  (Esc = cancel, Backspace = clear)" if self.listening
+                else "Click a button, then press a key or click a mouse button to bind it.")
         s.blit(self.font.render(hint, True, BTN_LISTEN if self.listening else MUTED), (20, 50))
         if self.last_input:
             s.blit(self.font.render(f"Last controller input: {self.last_input}", True, MUTED), (20, 72))
@@ -424,6 +617,20 @@ class App:
             pygame.draw.rect(s, TEXT, self.fix_rect, border_radius=8)
             t = self.font_b.render("Open Settings", True, (150, 40, 48))
             s.blit(t, t.get_rect(center=self.fix_rect.center))
+
+        # right stick -> mouse toggle and speed
+        on = self.settings["rs_mouse"]
+        pygame.draw.rect(s, BTN_PRESSED if on else BTN, self.rsmouse_rect, border_radius=8)
+        t = self.font_b.render("Right stick: Mouse" if on else "Right stick: Keys", True, TEXT)
+        s.blit(t, t.get_rect(center=self.rsmouse_rect.center))
+        if on:
+            pygame.draw.rect(s, BTN, self.speed_rect, border_radius=8)
+            for r, sym in ((self.speed_minus, "−"), (self.speed_plus, "+")):
+                pygame.draw.rect(s, BTN_HOVER, r, border_radius=8)
+                t = self.font_big.render(sym, True, TEXT)
+                s.blit(t, t.get_rect(center=r.center))
+            t = self.font.render(f"Speed {self.settings['mouse_speed']}", True, TEXT)
+            s.blit(t, t.get_rect(center=self.speed_rect.center))
 
         col = (60, 170, 90) if self.enabled else (170, 60, 60)
         pygame.draw.rect(s, col, self.toggle_rect, border_radius=8)
@@ -445,6 +652,7 @@ class App:
                 if not self.handle(e):
                     running = False
             self.poll_axes()
+            self.move_mouse(self.clock.get_time() / 1000)
             now = pygame.time.get_ticks()
             if now - self.last_trust_check > 1000:
                 self.last_trust_check = now

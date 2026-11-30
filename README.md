@@ -5,7 +5,7 @@
 <h1 align="center">Controller Mapper</h1>
 
 <p align="center">
-  Map your PS5 DualSense controller to keyboard keys on macOS and Windows. Click a button, press a key, and you're done.
+  Map your PS5 DualSense controller to keyboard keys and the mouse on macOS and Windows. Click a button, press a key, and you're done.
 </p>
 
 <p align="center">
@@ -20,13 +20,15 @@
 
 Many games and apps on Mac and PC only accept keyboard input. Controller Mapper sits in the background, reads your controller, and sends real key presses to whichever app is focused. You can play keyboard-only games, browser games and emulators, or control any app from your couch.
 
-One example: control **Netflix + [Language Reactor](https://www.languagereactor.com/)** from the couch while learning a language. Map buttons to `A` / `S` / `D` to jump to the previous subtitle, repeat the current one, and skip to the next.
+One example: control **Netflix + [Language Reactor](https://www.languagereactor.com/)** from the couch while learning a language. Map buttons to `A` / `S` / `D` to jump to the previous subtitle, repeat the current one, and skip to the next. The right stick moves the cursor, and R1 / R2 click.
 
 ## Features
 
-- **Click-to-bind.** Click a button on the on-screen controller, then press the keyboard key you want it to send.
+- **Click-to-bind.** Click a button on the on-screen controller, then press the keyboard key you want it to send, or click a mouse button (left / right / middle).
 - **Every input is mappable:** D-pad, ✕ ○ □ △, L1/R1, L2/R2 (triggers), L3/R3, Create, Options, PS, and all four directions of **both analog sticks**.
 - **Live feedback.** Buttons light up on screen as you press them on the controller.
+- **Right stick → mouse cursor**, with adjustable speed (1–10) and a precise, curved response: tilt slightly for fine control, all the way for speed. You can switch it back to sending keys with one click.
+- **Mouse clicks on any button.** By default R1 = left click and R2 = right click. Double-clicks and click-and-drag work like a real mouse (hold R1 and move the stick).
 - **Real key holds.** Holding a button holds the key, so running and charging attacks work as expected.
 - **Works in the background.** Keys go to whatever app is in front, such as your game.
 - **Works with any keyboard layout** (English, Arabic, etc.). It sends the physical key code, exactly like pressing the real key, so web apps that read `event.code` get the right key.
@@ -77,10 +79,12 @@ tccutil reset Accessibility com.local.controllermapper
 1. Connect your DualSense by **USB** or **Bluetooth** (System Settings → Bluetooth; hold **PS + Create** until the light bar flashes to pair).
 2. Open Controller Mapper. The top line should say `Connected: DualSense Wireless Controller`.
 3. **Click** a button in the window. It turns orange.
-4. **Press** the keyboard key to bind it.
+4. **Press** the keyboard key to bind it, or **click** a mouse button to bind a mouse click.
    - `Esc` cancels
    - `Backspace` clears that button's binding
 5. Switch to your game and play.
+
+Use the **Right stick: Mouse / Keys** button under the controller to choose what the right stick does, and **− / +** to set the cursor speed.
 
 Example layout for a platformer:
 
@@ -90,7 +94,9 @@ Example layout for a platformer:
 | D-pad Right | `D` |
 | D-pad Down | `Space` |
 | ✕ Cross | `Enter` |
-| R2 | `Left Shift` |
+| L2 | `Left Shift` |
+| R1 / R2 | Left / Right click |
+| Right stick | Mouse cursor |
 
 Mappings are stored in `~/Library/Application Support/Controller Mapper/mappings.json` on macOS and `%APPDATA%\Controller Mapper\mappings.json` on Windows. You can back that file up or share it.
 
@@ -153,7 +159,7 @@ Issues and pull requests are welcome. Some ideas:
 
 - Multiple profiles (per game)
 - Mapping a button to key combos (e.g. `Cmd+Tab`)
-- Stick → mouse movement
+- Left stick or touchpad → mouse / scroll wheel
 - Menu-bar mode
 - Universal (Intel + Apple Silicon) macOS build
 - Linux build
